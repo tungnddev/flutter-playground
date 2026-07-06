@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Flutter Playground</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #1e1e2e;
+      color: #cdd6f4;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Top bar ── */
+    #toolbar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 16px;
+      height: 48px;
+      background: #181825;
+      border-bottom: 1px solid #313244;
+      flex-shrink: 0;
+    }
+
+    #toolbar .logo {
+      font-weight: 700;
+      font-size: 15px;
+      color: #cba6f7;
+      letter-spacing: .3px;
+    }
+
+    #toolbar .badge {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 99px;
+      background: #313244;
+      color: #a6adc8;
+    }
+
+    #toolbar .spacer { flex: 1; }
+
+    #run-btn {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 18px;
+      background: #a6e3a1;
+      color: #1e1e2e;
+      border: none;
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      transition: opacity .15s;
+    }
+    #run-btn:disabled { opacity: .5; cursor: default; }
+    #run-btn:not(:disabled):hover { opacity: .85; }
+
+    #format-btn {
+      padding: 7px 14px;
+      background: #313244;
+      color: #cdd6f4;
+      border: none;
+      border-radius: 6px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: opacity .15s;
+    }
+    #format-btn:hover { opacity: .8; }
+
+    /* ── Main split ── */
+    #main {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    #editor-pane {
+      display: flex;
+      flex-direction: column;
+      width: 50%;
+      min-width: 300px;
+      border-right: 1px solid #313244;
+    }
+
+    #editor-container {
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* ── Console ── */
+    #console-pane {
+      height: 140px;
+      flex-shrink: 0;
+      border-top: 1px solid #313244;
+      background: #11111b;
+      overflow-y: auto;
+      font-family: 'Fira Mono', 'Cascadia Code', monospace;
+      font-size: 12px;
+    }
+
+    #console-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 10px;
+      background: #181825;
+      border-bottom: 1px solid #313244;
+      font-size: 11px;
+      color: #6c7086;
+      user-select: none;
+    }
+
+    #clear-console {
+      background: none;
+      border: none;
+      color: #6c7086;
+      cursor: pointer;
+      font-size: 11px;
+      padding: 0;
+    }
+    #clear-console:hover { color: #cdd6f4; }
+
+    #console-output {
+      padding: 6px 10px;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    #console-output .line { padding: 1px 0; }
+    #console-output .line.err { color: #f38ba8; }
+    #console-output .line.out { color: #a6e3a1; }
+    #console-output .line.info { color: #89b4fa; }
+
+    /* ── Preview pane ── */
+    #preview-pane {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    #preview-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 12px;
+      background: #181825;
+      border-bottom: 1px solid #313244;
+      font-size: 12px;
+      color: #6c7086;
+      flex-shrink: 0;
+    }
+
+    #status-text {
+      font-size: 12px;
+      color: #6c7086;
+    }
+
+    #preview-frame {
+      flex: 1;
+      border: none;
+      background: #fff;
+    }
+
+    /* ── Loading overlay ── */
+    #loading-overlay {
+      display: none;
+      position: absolute;
+      inset: 36px 0 0 0;
+      background: rgba(17, 17, 27, .75);
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 12px;
+      z-index: 10;
+    }
+
+    #loading-overlay.active { display: flex; }
+
+    .spinner {
+      width: 32px;
+      height: 32px;
+      border: 3px solid #313244;
+      border-top-color: #cba6f7;
+      border-radius: 50%;
+      animation: spin .8s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    #loading-text {
+      color: #a6adc8;
+      font-size: 13px;
+    }
+
+    /* ── Error banner ── */
+    #error-banner {
+      display: none;
+      padding: 8px 12px;
+      background: #45213a;
+      border-bottom: 1px solid #f38ba8;
+      color: #f38ba8;
+      font-size: 12px;
+      white-space: pre-wrap;
+      max-height: 100px;
+      overflow-y: auto;
+    }
+    #error-banner.active { display: block; }
+  </style>
+</head>
+<body>
+
+  <div id="toolbar">
+    <span class="logo">Flutter Playground</span>
+    <span class="badge">flutter_animate 4.5.2</span>
+    <div class="spacer"></div>
+    <button id="format-btn">Format</button>
+    <button id="run-btn">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M8 5v14l11-7z"/>
+      </svg>
+      Run
+    </button>
+  </div>
+
+  <div id="main">
+    <!-- Left: editor + console -->
+    <div id="editor-pane">
+      <div id="editor-container"></div>
+      <div id="console-pane">
+        <div id="console-header">
+          <span>Console</span>
+          <button id="clear-console">clear</button>
+        </div>
+        <div id="console-output"></div>
+      </div>
+    </div>
+
+    <!-- Right: preview -->
+    <div id="preview-pane">
+      <div id="preview-header">
+        <span>Preview</span>
+        <span id="status-text">Ready</span>
+      </div>
+      <div id="error-banner"></div>
+      <div id="loading-overlay">
+        <div class="spinner"></div>
+        <div id="loading-text">Compiling…</div>
+      </div>
+      <iframe id="preview-frame" src="frame.html"></iframe>
+    </div>
+  </div>
+
+  <!-- Monaco Editor loader -->
+  <script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.46.0/min/vs/loader.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
