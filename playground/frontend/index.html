@@ -75,6 +75,23 @@
     }
     #format-btn:hover { opacity: .8; }
 
+    #reload-btn {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      background: #313244;
+      color: #89dceb;
+      border: none;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity .15s;
+    }
+    #reload-btn:disabled { opacity: .4; cursor: default; color: #6c7086; }
+    #reload-btn:not(:disabled):hover { opacity: .85; }
+
     /* ── Main split ── */
     #main {
       display: flex;
@@ -224,6 +241,12 @@
     <span class="badge">flutter_animate 4.5.2</span>
     <div class="spacer"></div>
     <button id="format-btn">Format</button>
+    <button id="reload-btn" disabled title="Hot reload (⌘/Ctrl+S)">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M13 3a9 9 0 1 0 8.49 12H19.4A7 7 0 1 1 13 5v3l4-4-4-4v3z"/>
+      </svg>
+      Reload
+    </button>
     <button id="run-btn">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
         <path d="M8 5v14l11-7z"/>

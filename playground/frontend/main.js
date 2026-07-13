@@ -47,6 +47,12 @@ let analyzeTimeout = null;
 let frameReady = false;
 let pendingExecute = null;
 
+// Hot-reload state. `lastDeltaDill` is the base64 kernel returned by the last
+// compile; it must be sent back on the next reload. `hasRun` gates hot reload
+// (DartPad only allows reload after the app has run at least once).
+let lastDeltaDill = null;
+let hasRun = false;
+
 // ── Monaco setup ──────────────────────────────────────────────────────────────
 require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.46.0/min/vs' } });
 require(['vs/editor/editor.main'], () => {
@@ -64,7 +70,10 @@ require(['vs/editor/editor.main'], () => {
     fontFamily: "'Fira Mono', 'Cascadia Code', 'JetBrains Mono', monospace",
   });
 
-  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => compile());
+  // Ctrl/Cmd+Enter → reload if possible, else full restart (DartPad behaviour).
+  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => reloadOrRun());
+  // Ctrl/Cmd+S → hot reload (and swallow the browser's save dialog).
+  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => hotReload());
   editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyF, () => format());
 
   editor.getModel().onDidChangeContent(() => {
@@ -72,9 +81,74 @@ require(['vs/editor/editor.main'], () => {
     analyzeTimeout = setTimeout(analyze, 600);
   });
 
+  // Autocomplete via the backend analysis server (/api/v3/complete).
+  monaco.languages.registerCompletionItemProvider('dart', {
+    triggerCharacters: ['.', '('],
+    async provideCompletionItems(model, position) {
+      const offset = model.getOffsetAt(position);
+      try {
+        const res = await fetch(`${API}/complete`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source: model.getValue(), offset }),
+        });
+        if (!res.ok) return { suggestions: [] };
+
+        const data = await res.json();
+        const start = model.getPositionAt(data.replacementOffset ?? offset);
+        const end = model.getPositionAt(
+          (data.replacementOffset ?? offset) + (data.replacementLength ?? 0),
+        );
+        const range = new monaco.Range(
+          start.lineNumber, start.column, end.lineNumber, end.column,
+        );
+
+        const suggestions = (data.suggestions ?? []).map((s) => ({
+          label: s.displayText ?? s.completion,
+          insertText: s.completion,
+          kind: mapCompletionKind(s.elementKind ?? s.kind),
+          detail: s.returnType ?? s.elementParameters ?? '',
+          range,
+          // Higher relevance should sort first; Monaco sorts sortText ascending.
+          sortText: String(1_000_000 - (s.relevance ?? 0)).padStart(9, '0'),
+          tags: s.deprecated ? [monaco.languages.CompletionItemTag.Deprecated] : undefined,
+        }));
+        return { suggestions };
+      } catch (_) {
+        return { suggestions: [] };
+      }
+    },
+  });
+
   // Initial analysis after a short delay
   setTimeout(analyze, 800);
 });
+
+// Map Dart analysis-server element kinds to Monaco completion item kinds.
+function mapCompletionKind(kind) {
+  const K = monaco.languages.CompletionItemKind;
+  switch (kind) {
+    case 'CLASS':
+    case 'MIXIN': return K.Class;
+    case 'CONSTRUCTOR': return K.Constructor;
+    case 'METHOD':
+    case 'FUNCTION':
+    case 'FUNCTION_TYPE_ALIAS': return K.Method;
+    case 'GETTER':
+    case 'SETTER':
+    case 'FIELD': return K.Field;
+    case 'ENUM': return K.Enum;
+    case 'ENUM_CONSTANT': return K.EnumMember;
+    case 'TOP_LEVEL_VARIABLE':
+    case 'LOCAL_VARIABLE':
+    case 'PARAMETER': return K.Variable;
+    case 'LIBRARY':
+    case 'PREFIX':
+    case 'IMPORT': return K.Module;
+    case 'KEYWORD': return K.Keyword;
+    default: return K.Text;
+  }
+}
 
 // ── iframe communication ──────────────────────────────────────────────────────
 const iframe = document.getElementById('preview-frame');
@@ -95,6 +169,7 @@ window.addEventListener('message', (e) => {
   if (type === 'app-ready') {
     setStatus('Ready');
     document.getElementById('run-btn').disabled = false;
+    updateReloadButton();
     return;
   }
   if (type === 'stdout') logConsole(message, 'out');
@@ -102,42 +177,54 @@ window.addEventListener('message', (e) => {
 });
 
 // ── Compile & run ─────────────────────────────────────────────────────────────
-document.getElementById('run-btn').addEventListener('click', compile);
+document.getElementById('run-btn').addEventListener('click', runRestart);
+document.getElementById('reload-btn').addEventListener('click', hotReload);
 document.getElementById('format-btn').addEventListener('click', format);
 document.getElementById('clear-console').addEventListener('click', clearConsole);
 
-async function compile() {
+function updateReloadButton() {
+  document.getElementById('reload-btn').disabled = !(hasRun && lastDeltaDill);
+}
+
+// Ctrl/Cmd+Enter: hot reload if the app is already running, else full restart.
+function reloadOrRun() {
+  if (hasRun && lastDeltaDill) hotReload();
+  else runRestart();
+}
+
+// Full restart: fresh engine in a clean iframe (new DDC module system).
+async function runRestart() {
   if (!editor) return;
 
   const source = editor.getValue();
   document.getElementById('run-btn').disabled = true;
+  document.getElementById('reload-btn').disabled = true;
   setStatus('Compiling…');
   showLoading(true);
   clearError();
 
   try {
-    const res = await fetch(`${API}/compileDDC`, {
+    const res = await fetch(`${API}/compileNewDDC`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ source }),
     });
 
     if (!res.ok) {
-      const text = await res.text();
-      showError(text);
+      showError(await res.text());
       setStatus('Compile error');
-      document.getElementById('run-btn').disabled = false;
       return;
     }
 
     const data = await res.json();
-
     if (!data.result) {
       showError('Compilation returned no output.');
       setStatus('Compile error');
-      document.getElementById('run-btn').disabled = false;
       return;
     }
+
+    lastDeltaDill = data.deltaDill ?? null;
+    hasRun = true;
 
     clearConsole();
     setStatus('Running…');
@@ -148,16 +235,63 @@ async function compile() {
       command: 'execute',
       js: data.result,
       canvasKitBaseUrl: CANVASKIT_BASE,
-      backendUrl: BACKEND,
     };
     iframe.src = 'frame.html';
 
   } catch (err) {
     showError(`Network error: ${err.message}`);
     setStatus('Error');
-    document.getElementById('run-btn').disabled = false;
   } finally {
     showLoading(false);
+    document.getElementById('run-btn').disabled = false;
+    updateReloadButton();
+  }
+}
+
+// Hot reload: recompile only main.dart against the last-accepted kernel and
+// apply the delta without rebooting the engine (state preserved).
+async function hotReload() {
+  if (!editor) return;
+  if (!hasRun || !lastDeltaDill) return; // nothing to reload into yet
+
+  const source = editor.getValue();
+  document.getElementById('reload-btn').disabled = true;
+  setStatus('Reloading…');
+  clearError();
+
+  try {
+    const res = await fetch(`${API}/compileNewDDCReload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source, deltaDill: lastDeltaDill }),
+    });
+
+    if (!res.ok) {
+      // Keep the running app; just surface the error.
+      showError(await res.text());
+      setStatus('Reload error');
+      return;
+    }
+
+    const data = await res.json();
+    if (!data.result) {
+      showError('Reload returned no output.');
+      setStatus('Reload error');
+      return;
+    }
+
+    lastDeltaDill = data.deltaDill ?? lastDeltaDill;
+    setStatus('Reloaded');
+    iframe.contentWindow.postMessage(
+      { command: 'executeReload', js: data.result },
+      '*',
+    );
+
+  } catch (err) {
+    showError(`Network error: ${err.message}`);
+    setStatus('Error');
+  } finally {
+    updateReloadButton();
   }
 }
 

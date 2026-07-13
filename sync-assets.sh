@@ -15,6 +15,7 @@
 #      - flutter.js, canvaskit/  (Flutter engine bootstrap + CanvasKit renderer)
 #      - require.js, frame/assets (AMD loader + Flutter asset manifest)
 #      - artifacts/dart_sdk.js, artifacts/flutter_web.js (same-origin DDC bundles)
+#      - new DDC: dart_sdk_new.js/flutter_web_new.js/ddc_module_loader.js — hot-reload capable)
 #
 # These files are NOT checked into git (see .gitignore).
 #
@@ -72,11 +73,24 @@ mkdir -p "$FRONTEND/frame"
 cp -R "$DARTPAD_UI/frame/assets" "$FRONTEND/frame/assets"
 
 # 7c. Same-origin copies of the DDC artifacts
+# Old AMD module system (used by the /compileDDC path — kept for reference).
 mkdir -p "$FRONTEND/artifacts"
 cp "$ARTIFACTS/dart_sdk.js"        "$FRONTEND/artifacts/"
 cp "$ARTIFACTS/dart_sdk.js.map"    "$FRONTEND/artifacts/" 2>/dev/null || true
 cp "$ARTIFACTS/flutter_web.js"     "$FRONTEND/artifacts/"
 cp "$ARTIFACTS/flutter_web.js.map" "$FRONTEND/artifacts/" 2>/dev/null || true
+
+# 7b. New DDC module system (hot-reload capable — used by /compileNewDDC and
+#     /compileNewDDCReload via dartDevEmbedder). These are produced by the same
+#     grind build and are what the runtime actually loads now.
+[ -f "$ARTIFACTS/dart_sdk_new.js" ]      || { echo "ERROR: $ARTIFACTS/dart_sdk_new.js missing — build backend artifacts first"; exit 1; }
+[ -f "$ARTIFACTS/flutter_web_new.js" ]   || { echo "ERROR: $ARTIFACTS/flutter_web_new.js missing — build backend artifacts first"; exit 1; }
+[ -f "$ARTIFACTS/ddc_module_loader.js" ] || { echo "ERROR: $ARTIFACTS/ddc_module_loader.js missing — build backend artifacts first"; exit 1; }
+cp "$ARTIFACTS/dart_sdk_new.js"        "$FRONTEND/artifacts/"
+cp "$ARTIFACTS/dart_sdk_new.js.map"    "$FRONTEND/artifacts/" 2>/dev/null || true
+cp "$ARTIFACTS/flutter_web_new.js"     "$FRONTEND/artifacts/"
+cp "$ARTIFACTS/flutter_web_new.js.map" "$FRONTEND/artifacts/" 2>/dev/null || true
+cp "$ARTIFACTS/ddc_module_loader.js"   "$FRONTEND/artifacts/"
 
 echo ""
 echo "All done! Frontend assets synced."
