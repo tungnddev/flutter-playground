@@ -195,28 +195,32 @@ async function analyze() {
   const source = editor.getValue();
   try {
     const res = await fetch(`${API}/analyze`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ source }),
     });
 
     if (!res.ok) return;
 
     const data = await res.json();
-    const markers = (data.issues ?? []).map((issue) => ({
-      severity: issue.kind === 'error'
-        ? monaco.MarkerSeverity.Error
-        : issue.kind === 'warning'
-          ? monaco.MarkerSeverity.Warning
-          : monaco.MarkerSeverity.Info,
-      message: issue.message,
-      startLineNumber: issue.line,
-      startColumn: issue.column,
-      endLineNumber: issue.line,
-      endColumn: (issue.column ?? 0) + (issue.charLength ?? 1),
-    }));
+    const markers = (data.issues ?? []).map((issue) => {
+      const loc = issue.location || {};
+      return {
+        severity:
+          issue.kind === "error"
+            ? monaco.MarkerSeverity.Error
+            : issue.kind === "warning"
+              ? monaco.MarkerSeverity.Warning
+              : monaco.MarkerSeverity.Info,
+        message: issue.message,
+        startLineNumber: loc.line,
+        startColumn: loc.column,
+        endLineNumber: loc.line,
+        endColumn: (loc.column ?? 0) + (loc.charLength ?? 1),
+      };
+    });
 
-    monaco.editor.setModelMarkers(editor.getModel(), 'dart-analyze', markers);
+    monaco.editor.setModelMarkers(editor.getModel(), "dart-analyze", markers);
   } catch (_) {}
 }
 

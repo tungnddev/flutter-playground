@@ -2,7 +2,7 @@
 .claude/
 .DS_Store
 
-# Generated/copied frontend assets — regenerate with playground/frontend/sync-assets.sh
+# Generated/copied frontend assets — regenerate with sync-assets.sh
 playground/frontend/flutter.js
 playground/frontend/require.js
 playground/frontend/canvaskit/

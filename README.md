@@ -38,6 +38,12 @@ dart_services backend (localhost:8080)
 | grinder | any | `dart pub global activate grinder` |
 | Python 3 | any | built-in on macOS |
 
+> **Important:** The `flutter_web_sdk` is required for DDC compilation but is not downloaded by default. Run the following to download it:
+> ```bash
+> flutter precache --web
+> ```
+> This downloads the web SDK to `$FLUTTER_ROOT/bin/cache/flutter_web_sdk/`. Verify it exists before proceeding.
+
 ---
 
 ## Step-by-Step Build from Zero
@@ -124,76 +130,27 @@ Each template has a pre-resolved `.dart_tool/package_config.json`. On every comp
 
 ---
 
-### Step 6 — Build the DDC compilation artifacts
+### Step 6 — Build artifacts and sync frontend assets
+
+Run the single sync script that performs all remaining build steps:
 
 ```bash
-dart run tool/grind.dart
-# (no args = default task = build-storage-artifacts)
+bash sync-assets.sh
 ```
 
-This runs `dartdevc` to compile the Flutter SDK and its plugins into AMD JavaScript bundles. The output goes to `artifacts/`:
+This script automates the following (previously Steps 6, 6a, and 7):
 
-| File | Purpose |
+| Sub-step | What it does |
 |---|---|
-| `flutter_web.dill` | Pre-compiled kernel used as a summary (`-s` flag) during DDC compilation, dramatically speeds up each compile |
-| `flutter_web.js` | AMD bundle of `flutter`, `flutter_test`, `url_launcher_web`, etc. |
-| `dart_sdk.js` | *(overwritten by build — see Step 6a)* |
+| **6a** | Runs `dart run tool/grind.dart` (build-storage-artifacts) to compile Flutter SDK + plugins into AMD JavaScript bundles under `artifacts/` |
+| **6b** | Restores the AMD-format `dart_sdk.js` from `flutter_web_sdk/kernel/amd-canvaskit/` (the build overwrites it with an incompatible format) |
+| **6c** | Copies all required static assets to the frontend directory: `flutter.js`, `canvaskit/`, `require.js`, `frame/assets/`, `artifacts/dart_sdk.js`, `artifacts/flutter_web.js` |
 
-#### Step 6a — Fix `dart_sdk.js` (important)
-
-The build task copies `dart_sdk.js` **twice** — first the AMD version, then the new DDC bundle format which overwrites it. The new format (`dartDevEmbedder.defineLibrary`) is incompatible with AMD compilation. Restore the correct AMD version manually:
-
-```bash
-FLUTTER_WEB_SDK=$(flutter --version --machine 2>/dev/null | python3 -c \
-  "import sys,json; print(json.load(sys.stdin)['flutterRoot'])")/bin/cache/flutter_web_sdk
-
-# Overwrite with the AMD version
-cp "$FLUTTER_WEB_SDK/kernel/amd-canvaskit/dart_sdk.js" \
-   playground/backend/pkgs/dart_services/artifacts/dart_sdk.js
-cp "$FLUTTER_WEB_SDK/kernel/amd-canvaskit/dart_sdk.js.map" \
-   playground/backend/pkgs/dart_services/artifacts/dart_sdk.js.map
-```
-
-Verify the format is correct — the file should start with `define(`:
-```bash
-head -5 playground/backend/pkgs/dart_services/artifacts/dart_sdk.js
-# Expected: define([], (function load__dart_sdk() {
-```
+> **Why is the `dart_sdk.js` restore needed?** The build task copies `dart_sdk.js` twice — first the AMD version, then the new DDC bundle format which overwrites it. The new format (`dartDevEmbedder.defineLibrary`) is incompatible with AMD compilation. The script restores the correct AMD version and verifies the format.
 
 ---
 
-### Step 7 — Copy static assets to the frontend
-
-The preview iframe (frame.html) needs several engine files served from the **same origin** as the main page. Cross-origin script loading with require.js causes opaque "Script error" messages that hide the real failure.
-
-```bash
-FLUTTER_WEB_SDK=<path-to-flutter>/bin/cache/flutter_web_sdk
-FRONTEND=playground/frontend
-ARTIFACTS=playground/backend/pkgs/dart_services/artifacts
-
-# Flutter engine bootstrap
-cp "$FLUTTER_WEB_SDK/flutter_js/flutter.js"        "$FRONTEND/flutter.js"
-
-# AMD module loader
-cp playground/backend/pkgs/dartpad_ui/web/require.js "$FRONTEND/require.js"
-
-# CanvasKit renderer (WASM-based Flutter renderer)
-mkdir -p "$FRONTEND/canvaskit"
-cp "$FLUTTER_WEB_SDK/canvaskit/canvaskit.js"        "$FRONTEND/canvaskit/"
-cp "$FLUTTER_WEB_SDK/canvaskit/canvaskit.wasm"      "$FRONTEND/canvaskit/"
-
-# AMD artifacts (dart_sdk + flutter_web as AMD modules)
-mkdir -p "$FRONTEND/artifacts"
-cp "$ARTIFACTS/dart_sdk.js"                         "$FRONTEND/artifacts/"
-cp "$ARTIFACTS/flutter_web.js"                      "$FRONTEND/artifacts/"
-
-# Flutter asset manifest (fonts, icons used inside the iframe)
-cp -r playground/backend/pkgs/dartpad_ui/web/frame  "$FRONTEND/frame"
-```
-
----
-
-### Step 8 — Create the frontend files
+### Step 7 — Create the frontend files
 
 The frontend is vanilla HTML + JavaScript with Monaco Editor loaded from CDN.
 
@@ -268,7 +225,7 @@ Cross-Origin-Embedder-Policy: require-corp
 
 ---
 
-### Step 9 — Start the playground
+### Step 8 — Start the playground
 
 ```bash
 ./start.sh
@@ -328,6 +285,7 @@ Body: { "source": "<full dart source>" }
 ```
 dart-pad-demo/
 ├── start.sh                          # Starts backend (8080) + frontend (8081)
+├── sync-assets.sh                    # Builds DDC artifacts + syncs frontend assets (Step 6)
 ├── plan.md                           # Original architecture spec
 │
 └── playground/
@@ -408,15 +366,9 @@ content += '  your_ui_lib:\n    path: /path/to/your_ui_lib\n';
 cd playground/backend/pkgs/dart_services
 dart run tool/grind.dart update-pub-dependencies
 dart run tool/grind.dart build-project-templates
-dart run tool/grind.dart   # rebuild storage artifacts
 
-# Restore AMD dart_sdk.js
-cp <flutter_web_sdk>/kernel/amd-canvaskit/dart_sdk.js artifacts/dart_sdk.js
-cp <flutter_web_sdk>/kernel/amd-canvaskit/dart_sdk.js.map artifacts/dart_sdk.js.map
-
-# Update same-origin copies in frontend
-cp artifacts/dart_sdk.js ../../../frontend/artifacts/dart_sdk.js
-cp artifacts/flutter_web.js ../../../frontend/artifacts/flutter_web.js
+# Build artifacts + sync frontend assets (Steps 6, 6a, 7)
+bash ../../sync-assets.sh
 ```
 
 ---
@@ -425,8 +377,8 @@ cp artifacts/flutter_web.js ../../../frontend/artifacts/flutter_web.js
 
 | Issue | Root cause | Fix |
 |---|---|---|
-| `dart_sdk.js` wrong format after build | `build-storage-artifacts` overwrites AMD version with new DDC bundle | Always restore from `flutter_web_sdk/kernel/amd-canvaskit/dart_sdk.js` after running the default grind task |
-| `Script error for "dart_sdk"` in console | Cross-origin `<script>` errors are opaque; wrong format also causes this | Serve `dart_sdk.js` and `flutter_web.js` same-origin from frontend/artifacts/ |
+| `dart_sdk.js` wrong format after build | `build-storage-artifacts` overwrites AMD version with new DDC bundle | Run `bash sync-assets.sh` — it restores the AMD version automatically |
+| `Script error for "dart_sdk"` in console | Cross-origin `<script>` errors are opaque; wrong format also causes this | Run `bash sync-assets.sh` — it copies same-origin copies to `frontend/artifacts/` |
 | Blank iframe, status shows "Ready" | `_flutter.loader.loadEntrypoint` doesn't call `bootstrap.main()` | Must explicitly `require(['dartpad_main'])` and call `m.dartpad_sample__bootstrap.main()` |
 | `mix >=2.0.0` / `flame_tiled >=3.1.0` SDK conflict | These packages require Dart 3.11+ but Flutter 3.38.10 ships Dart 3.10.9 | Run `update-pub-dependencies` to resolve compatible older versions |
 | Workspace resolution fails (samples, dartpad_ui) | Same SDK version constraint issue | Remove from `workspace:` in root `pubspec.yaml` |
