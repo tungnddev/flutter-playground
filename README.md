@@ -1,10 +1,134 @@
-# Flutter Playground — Build Guide
+# Flutter Playground
 
-A web-based interactive playground for a custom Flutter UI library. Developers write Dart/Flutter code in the browser and see the rendered result immediately — no local setup required.
+A web-based interactive playground for a custom Flutter UI library. Developers
+write Dart/Flutter code in the browser and see the rendered result immediately —
+no local setup required.
+
+The repo has three parts:
+
+```
+dart-pad-demo/
+├── backend/          # dart_services compile/analysis server (git submodule)
+├── frontend/         # vanilla HTML + JS playground UI (Monaco editor)
+├── sync-assets.sh    # copies built artifacts + engine assets into frontend/
+├── start.sh          # runs backend (8080) + frontend (8081)
+└── README.md
+```
 
 ---
 
-## Architecture Overview
+## Run the Project
+
+### Prerequisites
+
+| Tool | Version used | Install |
+|---|---|---|
+| Flutter SDK | 3.38.10 (stable) | [flutter.dev](https://flutter.dev) |
+| Dart SDK | 3.10.9 (bundled with Flutter) | — |
+| grinder | any | `dart pub global activate grinder` |
+| Python 3 | any | built-in on macOS |
+
+The `flutter_web_sdk` is required for DDC compilation but is **not** downloaded
+by default. Download it once:
+
+```bash
+flutter precache --web
+```
+
+This populates `$FLUTTER_ROOT/bin/cache/flutter_web_sdk/`. Verify it exists
+before proceeding.
+
+### 1. Get the code (with the backend submodule)
+
+The backend is a git submodule, so clone recursively:
+
+```bash
+git clone --recurse-submodules <repo-url> dart-pad-demo
+cd dart-pad-demo
+```
+
+Already cloned without submodules? Initialize it:
+
+```bash
+git submodule update --init
+```
+
+### 2. Install backend dependencies
+
+```bash
+cd backend
+dart pub get
+```
+
+### 3. Build the project templates
+
+```bash
+cd backend/pkgs/dart_services
+dart run tool/grind.dart build-project-templates
+```
+
+This creates two pre-resolved template projects under `project_templates/`:
+
+| Template | Purpose |
+|---|---|
+| `dart_project/` | Plain Dart snippets (no Flutter) |
+| `flutter_project/` | Flutter snippets — includes all supported packages |
+
+On every compile request the backend copies the matching template into a temp
+dir and compiles the user's code against it. Because `pub get` ran once here at
+build time (not per request), compilation stays fast.
+
+### 4. Build the DDC artifacts
+
+```bash
+# still in backend/pkgs/dart_services
+dart run tool/grind.dart          # default task = build-storage-artifacts
+```
+
+This compiles the Flutter SDK + supported plugins into the AMD/DDC JavaScript
+bundles under `artifacts/` (`flutter_web.js`, `flutter_web_new.js`,
+`dart_sdk*.js`, `ddc_module_loader.js`, `flutter_web.dill`).
+
+### 5. Sync assets into the frontend
+
+From the repo root:
+
+```bash
+bash sync-assets.sh
+```
+
+This does **not** build anything — it only copies the artifacts from step 4
+(plus `flutter.js`, `canvaskit/`, `require.js`, and the Flutter asset manifest)
+into `frontend/`, and restores the AMD-format `dart_sdk.js` (the grind build
+overwrites it with an incompatible format). These copied files are gitignored;
+rerun `sync-assets.sh` whenever you rebuild the artifacts.
+
+### 6. Start the playground
+
+```bash
+./start.sh
+```
+
+Then open **http://localhost:8081**.
+
+Or run the two servers manually:
+
+```bash
+# Terminal 1 — backend
+cd backend/pkgs/dart_services
+dart run bin/server.dart --port 8080
+
+# Terminal 2 — frontend
+cd frontend
+python3 serve.py 8081
+```
+
+> **After you change a supported package or the SDK**, rerun steps 3 → 4 → 5
+> (build templates, build artifacts, sync assets) and restart.
+
+---
+
+## How It Works
 
 ```
 Browser (localhost:8081)
@@ -15,268 +139,133 @@ Browser (localhost:8081)
 │  │  (main.js)         │   │  (frame.html + frame.js) │  │
 │  └────────┬───────────┘   └─────────────────────────┘  │
 └───────────┼─────────────────────────────────────────────┘
-            │ POST /api/v3/compileDDC
+            │ POST /api/v3/compileNewDDC
             ▼
 dart_services backend (localhost:8080)
 ┌──────────────────────────────────────┐
-│  Compiles Dart → DDC AMD JavaScript  │
-│  Pre-loaded packages:                │
-│  • flutter SDK                       │
-│  • flutter_animate 4.5.2             │
-│  • (swap in your custom UI lib here) │
+│  Compiles Dart → DDC JavaScript      │
+│  against the pre-built flutter_web    │
+│  summary (fast — no per-request pub)  │
 └──────────────────────────────────────┘
 ```
 
----
-
-## Prerequisites
-
-| Tool | Version used | Install |
-|---|---|---|
-| Flutter SDK | 3.38.10 (stable) | [flutter.dev](https://flutter.dev) |
-| Dart SDK | 3.10.9 (bundled with Flutter) | — |
-| grinder | any | `dart pub global activate grinder` |
-| Python 3 | any | built-in on macOS |
-
-> **Important:** The `flutter_web_sdk` is required for DDC compilation but is not downloaded by default. Run the following to download it:
-> ```bash
-> flutter precache --web
-> ```
-> This downloads the web SDK to `$FLUTTER_ROOT/bin/cache/flutter_web_sdk/`. Verify it exists before proceeding.
-
----
-
-## Step-by-Step Build from Zero
-
-### Step 1 — Clone the dart-pad backend
-
-```bash
-git clone --depth=1 https://github.com/dart-lang/dart-pad.git playground/backend
-```
-
-The dart-pad repo is a Dart monorepo. You only need two packages:
-- `pkgs/dart_services/` — the compilation/analysis server
-- `pkgs/dartpad_shared/` — shared model types (referenced by dart_services)
-
-Edit `playground/backend/pubspec.yaml` to remove unused workspace members that may require a newer Dart SDK:
-
-```yaml
-# playground/backend/pubspec.yaml
-workspace:
-  - pkgs/dart_services
-  - pkgs/dartpad_shared
-  # remove: pkgs/dartpad_ui, pkgs/samples
-```
-
-> **Why remove them?** `pkgs/samples` and `pkgs/dartpad_ui` may depend on packages requiring Dart 3.11+. Since we only need the compilation server, they're not needed.
-
----
-
-### Step 2 — Install grinder and get dependencies
-
-```bash
-dart pub global activate grinder
-
-cd playground/backend
-dart pub get
-```
-
-`grinder` is a Dart build task runner used to build the project templates and DDC artifacts. `dart pub get` resolves the workspace dependencies.
-
----
-
-### Step 3 — Add your custom UI library
-
-Open `playground/backend/pkgs/dart_services/lib/src/project_templates.dart` and add your package to `supportedFlutterPackages`:
-
-```dart
-const Set<String> supportedFlutterPackages = {
-  'animated_to',
-  'animations',
-  'flutter_animate',   // ← placeholder; replace with your package name
-  // ... rest of packages
-};
-```
-
----
-
-### Step 4 — Regenerate the dependency versions file
-
-The file `tool/dependencies/pub_dependencies_stable.json` pins exact versions of every supported package. Re-generate it so all packages resolve correctly against your installed Flutter/Dart SDK:
-
-```bash
-cd playground/backend/pkgs/dart_services
-dart run tool/grind.dart update-pub-dependencies
-```
-
-> **Why this step?** The checked-in JSON may pin versions incompatible with your SDK. This task runs `flutter pub get` in a scratch project with all packages at `any`, then reads the resolved `pubspec.lock` to produce a fresh, compatible version list. Your custom package version is also added here.
-
----
-
-### Step 5 — Build project templates
-
-```bash
-dart run tool/grind.dart build-project-templates
-```
-
-This creates two template projects under `project_templates/`:
-
-| Template | Purpose |
-|---|---|
-| `dart_project/` | Plain Dart snippets (no Flutter) |
-| `flutter_project/` | Flutter snippets — includes all supported packages |
-
-Each template has a pre-resolved `.dart_tool/package_config.json`. On every compile request, the backend copies this template into a temp directory and compiles the user's code against it. This is why compilation is fast (~2–3s) — `pub get` runs once at build time, not per request.
-
----
-
-### Step 6 — Build artifacts and sync frontend assets
-
-Run the single sync script that performs all remaining build steps:
-
-```bash
-bash sync-assets.sh
-```
-
-This script automates the following (previously Steps 6, 6a, and 7):
-
-| Sub-step | What it does |
-|---|---|
-| **6a** | Runs `dart run tool/grind.dart` (build-storage-artifacts) to compile Flutter SDK + plugins into AMD JavaScript bundles under `artifacts/` |
-| **6b** | Restores the AMD-format `dart_sdk.js` from `flutter_web_sdk/kernel/amd-canvaskit/` (the build overwrites it with an incompatible format) |
-| **6c** | Copies all required static assets to the frontend directory: `flutter.js`, `canvaskit/`, `require.js`, `frame/assets/`, `artifacts/dart_sdk.js`, `artifacts/flutter_web.js` |
-
-> **Why is the `dart_sdk.js` restore needed?** The build task copies `dart_sdk.js` twice — first the AMD version, then the new DDC bundle format which overwrites it. The new format (`dartDevEmbedder.defineLibrary`) is incompatible with AMD compilation. The script restores the correct AMD version and verifies the format.
-
----
-
-### Step 7 — Create the frontend files
-
-The frontend is vanilla HTML + JavaScript with Monaco Editor loaded from CDN.
-
-#### `frontend/index.html`
-The main playground page. Provides:
-- Top toolbar with Run and Format buttons
-- Left panel: Monaco editor container + console output panel
-- Right panel: preview `<iframe src="frame.html">` + loading overlay
-
-Key points:
-- Monaco is loaded via CDN: `https://cdn.jsdelivr.net/npm/monaco-editor@0.46.0/min/vs/loader.js`
-- The iframe has **no `sandbox` attribute** — same-origin frames don't need sandboxing, and sandboxing can silently block WASM/WebWorker features required by CanvasKit
-
-#### `frontend/main.js`
-All editor logic and API communication:
-
-| Responsibility | How |
-|---|---|
-| Initialize Monaco | `require(['vs/editor/editor.main'], ...)` after CDN load |
-| Compile on Run | `POST http://localhost:8080/api/v3/compileDDC` |
-| Show errors inline | `monaco.editor.setModelMarkers(model, 'dart-analyze', markers)` |
-| Format code | `POST http://localhost:8080/api/v3/format` |
-| Debounced analysis | `POST http://localhost:8080/api/v3/analyze` 600ms after keyup |
-| Send compiled JS to iframe | `iframe.contentWindow.postMessage({command:'execute', js, canvasKitBaseUrl, backendUrl})` |
-| Receive console output | `window.addEventListener('message', ...)` listening for `stdout`/`stderr`/`app-ready` |
-
-#### `frontend/frame.html`
-A minimal HTML shell that runs inside the preview iframe. Loads:
-1. `require.js` — AMD module loader (needed before any AMD scripts)
-2. `flutter.js` (deferred) — Flutter engine bootstrap, provides `window._flutter`
-3. `frame.js` — message handler
-
-#### `frontend/frame.js`
-Handles the execution lifecycle inside the iframe:
-
-```
-Parent sends: { command: 'execute', js, canvasKitBaseUrl, backendUrl }
-        │
-        ▼
-1. require.config({ paths: { dart_sdk: '/artifacts/dart_sdk', flutter_web: '/artifacts/flutter_web' } })
-        │
-        ▼
-2. Set window._flutter.loader.didCreateEngineInitializer = callback
-   (bootstrapEngine will call this when the Flutter engine is ready)
-        │
-        ▼
-3. Inject <script src=blobUrl> — the DDC AMD module
-        │
-        ▼ (script.onload)
-4. require(['dartpad_main'], m => m.dartpad_sample__bootstrap.main())
-   — explicitly calls main() because AMD modules don't auto-execute
-        │
-        ▼ (async, inside main())
-5. ui_web.bootstrapEngine() → _flutter.loader.didCreateEngineInitializer(engineInitializer)
-        │
-        ▼ (our callback)
-6. engineInitializer.initializeEngine({ canvasKitBaseUrl, assetBase: 'frame/' })
-7. appRunner.runApp()
-8. postMessage({ type: 'app-ready' }) → parent hides spinner, sets status "Ready"
-```
-
-> **Why not `_flutter.loader.loadEntrypoint`?**
-> That API injects the blob as a `<script>` tag but never calls `main()`. The DDC AMD module only *registers* itself via `define('dartpad_main', deps, factory)` — nobody calls `bootstrap.main()` automatically. You must `require(['dartpad_main'])` explicitly and call `main()` yourself.
-
-#### `frontend/serve.py`
-A minimal Python HTTP server with correct MIME types (`application/wasm` for `.wasm`) and CORS/COEP headers required for CanvasKit's SharedArrayBuffer usage:
-
-```
-Cross-Origin-Opener-Policy: same-origin
-Cross-Origin-Embedder-Policy: require-corp
-```
-
----
-
-### Step 8 — Start the playground
-
-```bash
-./start.sh
-```
-
-Or manually:
-
-```bash
-# Terminal 1 — backend
-cd playground/backend/pkgs/dart_services
-dart run bin/server.dart --port 8080
-
-# Terminal 2 — frontend
-cd playground/frontend
-python3 serve.py 8081
-```
-
-Open `http://localhost:8081`.
-
----
-
-## Compile Request / Response Flow
+### Compile / run flow
 
 ```
 [User presses Run]
         │
         ▼
-POST http://localhost:8080/api/v3/compileDDC
-Body: { "source": "<full dart source>" }
+POST http://localhost:8080/api/v3/compileNewDDC   Body: { "source": "<dart source>" }
         │
         ▼  Backend (dart_services)
 1. Copy flutter_project template → /tmp/dartpadXXXXXX/
-2. Write user code → /tmp/dartpadXXXXXX/lib/main.dart
-3. Write bootstrap → /tmp/dartpadXXXXXX/lib/bootstrap.dart
-   (imports main.dart, calls ui_web.bootstrapEngine)
-4. Run: dartdevc -s flutter_web.dill --modules=amd -o main.dart.js bootstrap.dart
-5. Return: { "result": "define('dartpad_main', ['dart_sdk','flutter_web'], ...)" }
+2. Write user code       → /tmp/dartpadXXXXXX/lib/main.dart
+3. Write bootstrap       → /tmp/dartpadXXXXXX/lib/bootstrap.dart
+4. Run dartdevc -s flutter_web.dill  → compiled module
+5. Return { "result": "<compiled JS>", "deltaDill": "<base64 kernel>" }
         │
-        ▼  Frontend
-6. Reload iframe (clean slate for new Flutter engine)
-7. Wait for frame 'ready' message
-8. Send execute message with compiled JS + canvasKitBaseUrl
-        │
-        ▼  frame.js
-9. require.config sets AMD paths
-10. Blob URL script injected → define('dartpad_main', ...) registered
-11. require(['dartpad_main']) → load dart_sdk.js + flutter_web.js
-12. bootstrap.main() called → ui_web.bootstrapEngine() → engine initializes
-13. Flutter renders widget to <canvas> inside iframe body
-14. frame sends 'app-ready' → playground shows "Ready"
+        ▼  Frontend (main.js → frame.js)
+6. Reload iframe (clean slate), wait for 'ready'
+7. postMessage execute → frame loads dart_sdk_new / flutter_web_new via require.js
+8. dartDevEmbedder.runMain(bootstrap) → engine initializes → widget renders
+9. frame posts 'app-ready' → playground shows "Ready"
 ```
+
+**Hot reload** (Ctrl/Cmd+S) posts to `/api/v3/compileNewDDCReload` with the last
+`deltaDill`; only `main.dart` is recompiled and applied via
+`dartDevEmbedder.hotReload`, preserving app state (no engine reboot).
+
+### Why some files get regenerated
+
+The grind build writes a `dart_sdk.js` twice — first the AMD version, then the
+new DDC bundle format, which overwrites it. The new format
+(`dartDevEmbedder.defineLibrary`) is incompatible with the AMD `/compileDDC`
+path, so `sync-assets.sh` restores the correct AMD `dart_sdk.js` from the
+Flutter web SDK and verifies the format.
+
+---
+
+## Adding Your Own Package
+
+Supported imports are gated by allowlists in
+`backend/pkgs/dart_services/lib/src/project_templates.dart`. A package must be
+listed there to be importable, resolvable in the template, and baked into the
+`flutter_web.dill` summary.
+
+**Published (pub.dev) package** — add its name to `supportedFlutterPackages`
+(Flutter) or `supportedBasicDartPackages` (plain Dart):
+
+```dart
+const Set<String> supportedFlutterPackages = {
+  'your_ui_lib',   // ← add here
+  // ...
+};
+```
+
+**Private git package** — add it to `supportedGitPackages` (single source of
+truth; already wired into both the template build and the artifact build). Pin
+`ref` to an immutable commit SHA or tag:
+
+```dart
+const Map<String, GitPackage> supportedGitPackages = {
+  'your_ui_lib': GitPackage(
+    url: 'https://github.com/you/your_lib.git',
+    ref: '<pinned-commit-sha-or-tag>',
+    // path: '<subdir/if/not/at/repo/root>',
+  ),
+};
+```
+
+> Do **not** add a git package to `update-pub-dependencies` — that task only
+> records *hosted* version pins and silently drops any non-hosted source, so the
+> edit would be a no-op.
+
+After editing, rebuild:
+
+```bash
+cd backend/pkgs/dart_services
+dart run tool/grind.dart build-project-templates
+dart run tool/grind.dart                     # build-storage-artifacts
+cd ../../..                                   # repo root
+bash sync-assets.sh
+```
+
+---
+
+## Project Setup Notes (already done)
+
+These one-time steps are **already applied** in the committed backend submodule.
+You don't need to redo them — they're documented here for context and in case
+you re-fork the backend from upstream.
+
+**Trimmed workspace.** The backend is forked from
+[github.com/dart-lang/dart-pad](https://github.com/dart-lang/dart-pad), a Dart
+monorepo. Only two packages are needed — `pkgs/dart_services` (the compile/
+analysis server) and `pkgs/dartpad_shared` (shared model types). The root
+`backend/pubspec.yaml` `workspace:` list has `pkgs/dartpad_ui` and `pkgs/samples`
+removed, because they depend on packages requiring Dart 3.11+ while Flutter
+3.38.10 ships Dart 3.10.9:
+
+```yaml
+# backend/pubspec.yaml
+workspace:
+  - pkgs/dart_services
+  - pkgs/dartpad_shared
+  # removed: pkgs/dartpad_ui, pkgs/samples
+```
+
+**Pinned dependency versions.** `tool/dependencies/pub_dependencies_stable.json`
+pins exact versions of every supported package. If a fresh `pub get` fails with
+version conflicts against your SDK, regenerate it:
+
+```bash
+cd backend/pkgs/dart_services
+dart run tool/grind.dart update-pub-dependencies
+```
+
+This resolves all supported packages at `any` in a scratch project and records
+the resolved `pubspec.lock` versions. (Git packages are intentionally excluded —
+see the note above.)
 
 ---
 
@@ -285,90 +274,46 @@ Body: { "source": "<full dart source>" }
 ```
 dart-pad-demo/
 ├── start.sh                          # Starts backend (8080) + frontend (8081)
-├── sync-assets.sh                    # Builds DDC artifacts + syncs frontend assets (Step 6)
-├── plan.md                           # Original architecture spec
+├── sync-assets.sh                    # Copies built artifacts + engine assets into frontend/
 │
-└── playground/
-    ├── backend/                      # Forked from github.com/dart-lang/dart-pad
-    │   ├── pubspec.yaml              # Workspace root — only dart_services + dartpad_shared
-    │   └── pkgs/
-    │       ├── dartpad_shared/       # Shared API models (unchanged from upstream)
-    │       └── dart_services/
-    │           ├── bin/server.dart   # Server entrypoint
-    │           ├── lib/src/
-    │           │   ├── common.dart              # Bootstrap code template injected around user code
-    │           │   ├── compiling.dart           # dartdevc invocation (DDC compilation)
-    │           │   ├── analysis.dart            # Dart analysis server wrapper
-    │           │   ├── common_server.dart       # HTTP route handlers + CORS middleware
-    │           │   ├── project_creator.dart     # Builds template dirs; runs flutter pub get
-    │           │   └── project_templates.dart   # ★ EDIT THIS to add your custom package
-    │           ├── tool/
-    │           │   ├── grind.dart               # Build tasks (build-project-templates, build-storage-artifacts)
-    │           │   └── dependencies/
-    │           │       └── pub_dependencies_stable.json  # ★ Pinned package versions — regenerate after SDK change
-    │           ├── project_templates/           # Generated by grind build-project-templates
-    │           │   ├── dart_project/            # Pre-resolved plain Dart template
-    │           │   └── flutter_project/         # Pre-resolved Flutter template (includes your lib)
-    │           └── artifacts/                   # Generated by grind (default task)
-    │               ├── dart_sdk.js              # ★ AMD format — must restore from amd-canvaskit/ after build
-    │               ├── flutter_web.js           # AMD bundle of Flutter + plugins
-    │               └── flutter_web.dill         # Pre-compiled kernel for fast DDC compilation
-    │
-    └── frontend/                     # Vanilla HTML + JS playground UI
-        ├── index.html                # Main page: editor layout, toolbar, console panel
-        ├── main.js                   # Monaco setup, API calls, iframe messaging
-        ├── frame.html                # Minimal shell loaded inside preview iframe
-        ├── frame.js                  # AMD loader + Flutter engine bootstrap inside iframe
-        ├── serve.py                  # Static server with WASM MIME type + COEP/COOP headers
-        ├── flutter.js                # Flutter engine loader (from flutter_web_sdk/flutter_js/)
-        ├── require.js                # AMD module loader (from dartpad_ui/web/)
-        ├── canvaskit/
-        │   ├── canvaskit.js          # CanvasKit JS wrapper
-        │   └── canvaskit.wasm        # Flutter's WASM renderer (~6MB)
-        ├── artifacts/
-        │   ├── dart_sdk.js           # AMD Dart SDK (same-origin copy from backend artifacts)
-        │   └── flutter_web.js        # AMD Flutter web bundle (same-origin copy)
-        └── frame/
-            └── assets/               # Flutter asset manifest, fonts (from dartpad_ui/web/frame/)
-```
-
----
-
-## Adding Your Custom UI Library
-
-When you're ready to replace `flutter_animate` with your own package:
-
-**1. Register the package name** in `project_templates.dart`:
-```dart
-const Set<String> supportedFlutterPackages = {
-  'your_ui_lib',   // ← add here
-  // ...
-};
-```
-
-**2. Add the package version** to `pub_dependencies_stable.json`:
-```bash
-# Either regenerate the whole file (resolves everything fresh):
-dart run tool/grind.dart update-pub-dependencies
-
-# Or manually add to the JSON:
-# "your_ui_lib": "1.0.0"
-```
-
-**3. If the package is not on pub.dev** (private), add a path/git dependency override. Edit `project_creator.dart` → `createPubspec()` to inject it:
-```dart
-// After the flutter SDK dependencies:
-content += '  your_ui_lib:\n    path: /path/to/your_ui_lib\n';
-```
-
-**4. Rebuild everything**:
-```bash
-cd playground/backend/pkgs/dart_services
-dart run tool/grind.dart update-pub-dependencies
-dart run tool/grind.dart build-project-templates
-
-# Build artifacts + sync frontend assets (Steps 6, 6a, 7)
-bash ../../sync-assets.sh
+├── backend/                          # Submodule — fork of github.com/dart-lang/dart-pad
+│   ├── pubspec.yaml                  # Workspace root — only dart_services + dartpad_shared
+│   └── pkgs/
+│       ├── dartpad_shared/           # Shared API models (unchanged from upstream)
+│       └── dart_services/
+│           ├── bin/server.dart       # Server entrypoint
+│           ├── lib/src/
+│           │   ├── common.dart               # Bootstrap code template around user code
+│           │   ├── compiling.dart            # dartdevc invocation (DDC compilation)
+│           │   ├── analysis.dart             # Dart analysis server wrapper
+│           │   ├── common_server.dart        # HTTP route handlers + CORS middleware
+│           │   ├── project_creator.dart      # Builds template dirs; runs flutter pub get
+│           │   └── project_templates.dart    # ★ EDIT to add supported packages
+│           ├── tool/
+│           │   ├── grind.dart                # Build tasks (build-project-templates, build-storage-artifacts)
+│           │   └── dependencies/
+│           │       └── pub_dependencies_stable.json  # Pinned package versions
+│           ├── project_templates/            # Generated by build-project-templates
+│           │   ├── dart_project/             # Pre-resolved plain Dart template
+│           │   └── flutter_project/          # Pre-resolved Flutter template (includes your lib)
+│           └── artifacts/                    # Generated by build-storage-artifacts
+│               ├── dart_sdk.js               # AMD format — restored by sync-assets.sh
+│               ├── flutter_web.js            # AMD bundle of Flutter + plugins
+│               ├── flutter_web_new.js        # New DDC bundle (hot-reload capable)
+│               └── flutter_web.dill          # Pre-compiled kernel for fast DDC compilation
+│
+└── frontend/                         # Vanilla HTML + JS playground UI
+    ├── index.html                    # Main page: editor layout, toolbar, console panel
+    ├── main.js                       # Monaco setup, API calls, iframe messaging, hot reload
+    ├── frame.html                    # Minimal shell loaded inside preview iframe
+    ├── frame.js                      # require.js loader + Flutter engine bootstrap inside iframe
+    ├── serve.py                      # Static server with WASM MIME + COEP/COOP headers
+    │                                 # ── below are copied by sync-assets.sh (gitignored) ──
+    ├── flutter.js                    # Flutter engine loader (from flutter_web_sdk)
+    ├── require.js                    # AMD module loader (from dartpad_ui/web)
+    ├── canvaskit/                    # CanvasKit JS + WASM renderer
+    ├── artifacts/                    # Same-origin copies of the backend artifacts
+    └── frame/assets/                 # Flutter asset manifest + fonts
 ```
 
 ---
@@ -377,11 +322,11 @@ bash ../../sync-assets.sh
 
 | Issue | Root cause | Fix |
 |---|---|---|
-| `dart_sdk.js` wrong format after build | `build-storage-artifacts` overwrites AMD version with new DDC bundle | Run `bash sync-assets.sh` — it restores the AMD version automatically |
-| `Script error for "dart_sdk"` in console | Cross-origin `<script>` errors are opaque; wrong format also causes this | Run `bash sync-assets.sh` — it copies same-origin copies to `frontend/artifacts/` |
-| Blank iframe, status shows "Ready" | `_flutter.loader.loadEntrypoint` doesn't call `bootstrap.main()` | Must explicitly `require(['dartpad_main'])` and call `m.dartpad_sample__bootstrap.main()` |
-| `mix >=2.0.0` / `flame_tiled >=3.1.0` SDK conflict | These packages require Dart 3.11+ but Flutter 3.38.10 ships Dart 3.10.9 | Run `update-pub-dependencies` to resolve compatible older versions |
-| Workspace resolution fails (samples, dartpad_ui) | Same SDK version constraint issue | Remove from `workspace:` in root `pubspec.yaml` |
+| `sync-assets.sh` errors "artifacts not found" | The grind build hasn't run | Run `dart run tool/grind.dart` in `backend/pkgs/dart_services` first |
+| `dart_sdk.js` wrong format after build | `build-storage-artifacts` overwrites the AMD version with the new DDC bundle | `sync-assets.sh` restores the AMD version automatically |
+| `Script error for "dart_sdk"` in console | Cross-origin `<script>` errors are opaque; wrong format also causes this | `sync-assets.sh` copies same-origin copies into `frontend/artifacts/` |
+| `mix` / `flame_tiled` SDK conflict | These require Dart 3.11+ but Flutter 3.38.10 ships Dart 3.10.9 | Run `update-pub-dependencies` to resolve compatible versions |
+| Workspace resolution fails (samples, dartpad_ui) | Same SDK constraint issue | Already removed from `workspace:` in the backend root `pubspec.yaml` |
 
 ---
 
@@ -392,10 +337,11 @@ All routes are versioned under `/api/v3/`.
 | Endpoint | Method | Purpose |
 |---|---|---|
 | `/api/v3/version` | GET | SDK versions + supported package list |
-| `/api/v3/compileDDC` | POST | Compile Dart → DDC AMD JavaScript |
+| `/api/v3/compileNewDDC` | POST | Compile Dart → DDC JS (new module system) |
+| `/api/v3/compileNewDDCReload` | POST | Recompile `main.dart` for hot reload |
 | `/api/v3/analyze` | POST | Static analysis, returns error/warning list |
 | `/api/v3/format` | POST | `dart format` the source |
 | `/api/v3/complete` | POST | Autocomplete suggestions |
 | `/api/v3/document` | POST | Hover documentation |
 
-Request body for all POST endpoints: `{ "source": "<dart source string>" }`
+Request body for the compile/analyze/format POST endpoints: `{ "source": "<dart source>" }`.

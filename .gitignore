@@ -3,8 +3,8 @@
 .DS_Store
 
 # Generated/copied frontend assets — regenerate with sync-assets.sh
-playground/frontend/flutter.js
-playground/frontend/require.js
-playground/frontend/canvaskit/
-playground/frontend/artifacts/
-playground/frontend/frame/assets/
+frontend/flutter.js
+frontend/require.js
+frontend/canvaskit/
+frontend/artifacts/
+frontend/frame/assets/

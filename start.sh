@@ -2,8 +2,8 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-BACKEND_DIR="$SCRIPT_DIR/playground/backend/pkgs/dart_services"
-FRONTEND_DIR="$SCRIPT_DIR/playground/frontend"
+BACKEND_DIR="$SCRIPT_DIR/backend/pkgs/dart_services"
+FRONTEND_DIR="$SCRIPT_DIR/frontend"
 
 echo "Starting backend (dart_services) on port 8080…"
 (cd "$BACKEND_DIR" && dart run bin/server.dart --port 8080) &
